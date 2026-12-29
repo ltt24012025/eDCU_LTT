@@ -1,6 +1,6 @@
 /*
 ====================================================================
-                   LTT TEST ERROR SUMMARY REPORT
+               CONSOLIDATED LIFETIME TEST ERROR SUMMARY REPORT
 ====================================================================
 
 Purpose:
@@ -29,45 +29,39 @@ REPORT FEATURES
 
 2. SOCKET INFORMATION
    - Supports 6 sockets numbered 0 to 5.
-   - Combines affected sockets into a comma-separated list.
-   - Displays ALL when every socket is affected.
+   - Displays affected sockets or ALL.
+   - Provides individual error counts for each socket.
 
 3. FRAME CLASSIFICATION
    - FE_FRAME_LOG errors appear first.
    - FF_FRAME_LOG errors appear afterward.
 
 4. TEST MODE
-   - Extracts mode numbers from TEST_MODE.
-   - Supports single-digit and multi-digit mode numbers.
+   - Extracts numeric mode identifiers from TEST_MODE.
+   - Supports multi-digit modes such as 10, 12, and 15.
    - Combines unique mode numbers in ascending order.
 
 5. SIGNAL VALUE RANGE
    - Calculates minimum and maximum numeric signal values.
    - Displays values with 3 decimal places.
-   - Ignores nonnumeric signal values.
 
 6. LIMIT CONDITION
    - Combines unique comparison conditions.
-   - Adds Excel CSV compatibility handling for values
-     beginning with =, +, -, or @.
+   - Includes Excel CSV compatibility handling.
 
-7. ERROR START INFORMATION
-   - First error occurrence based on DATE_TIME.
-   - Includes the corresponding CYCLE_NUMBER.
+7. ERROR START AND STOP
+   - Uses DATE_TIME and ID to identify first and last errors.
+   - Displays corresponding cycle numbers and timestamps.
 
-8. ERROR STOP INFORMATION
-   - Last recorded error occurrence based on DATE_TIME.
-   - Includes the corresponding CYCLE_NUMBER.
+8. ERROR COUNT
+   - Counts all occurrences of each signal per frame type.
+   - Provides socket-wise counts and total error count.
 
-9. TOTAL ERROR COUNT
-   - Counts every logged occurrence of each signal.
-   - Displayed immediately after Limit Condition.
+9. SORTING
+   - FE errors first, followed by FF errors.
+   - Highest error count first within each frame type.
 
-10. SORTING
-    - FE errors first, followed by FF errors.
-    - Highest error count first within each frame type.
-
-11. REMARK
+10. REMARK
     - Blank column for manual observations.
 
 --------------------------------------------------------------------
@@ -82,11 +76,17 @@ FINAL OUTPUT COLUMN ORDER
  6. Value Range
  7. Limit Condition
  8. Total Error Count
- 9. Error Start Cycle
-10. Error Start Date Time
-11. Error Stop Cycle
-12. Error Stop Date Time
-13. Remark
+ 9. SOCKET_0
+10. SOCKET_1
+11. SOCKET_2
+12. SOCKET_3
+13. SOCKET_4
+14. SOCKET_5
+15. Error Start Cycle
+16. Error Start Date Time
+17. Error Stop Cycle
+18. Error Stop Date Time
+19. Remark
 
 --------------------------------------------------------------------
 IMPORTANT NOTES
@@ -98,69 +98,55 @@ IMPORTANT NOTES
 
 2. UNIQUE SIGNAL GROUPING
    - Each SIGNAL_NAME appears once per FRAME_TYPE.
-   - Different LIMITID and COMPARISON_VALUE records are combined.
+   - Different limit conditions are combined.
    - The same signal may appear once under FE and once under FF.
 
 3. SOCKET NUMBERING
    - Supports sockets 0, 1, 2, 3, 4, and 5.
-   - ALL is displayed only when all six sockets are affected.
+   - ALL means the error occurred on all six sockets.
+   - ALL does not imply equal counts across sockets.
 
-4. TOTAL ERROR COUNT
-   - Every database row represents one error occurrence.
-   - Repeated errors within the same cycle are counted separately.
-   - NULL or unexpected socket numbers are also included.
+4. ERROR COUNTING
+   - Every error_log row counts as one occurrence.
+   - Repeated errors within the same cycle are counted.
+   - TOTAL_ERROR_COUNT includes NULL or unexpected socket numbers.
+   - Such records are excluded from SOCKET_0 through SOCKET_5.
 
 5. TEST MODE EXTRACTION
    - Extracts the first numeric sequence from TEST_MODE.
-   - Supports multi-digit modes such as 10, 12, and 15.
    - Duplicate mode numbers are removed.
-   - If another number appears before the mode number,
-     the extracted result may be incorrect.
+   - Mode numbers are sorted numerically.
+   - Descriptions containing numbers before the mode identifier
+     may produce incorrect extraction.
 
 6. SIGNAL VALUE RANGE
    - SIGNAL_VALUE is stored as VARCHAR.
-   - Only valid numeric values are included.
-   - Values are displayed with 3 decimal places.
+   - Only numeric values are included.
+   - Values are rounded to 3 decimal places.
    - If no numeric values exist, Value Range returns NULL.
 
-7. LIMIT CONDITION AND EXCEL COMPATIBILITY
-   - All unique comparison conditions are combined.
-   - Duplicate conditions are removed.
-   - Conditions beginning with =, +, -, or @ receive
-     a leading apostrophe for Excel text compatibility.
-   - This prevents Excel from interpreting these values
-     as formulas in common CSV opening workflows.
-   - Some CSV import methods may display the apostrophe.
-   - For guaranteed text handling, import the CSV using
-     Excel Power Query and set the column type to Text.
+7. LIMIT CONDITION AND EXCEL
+   - Unique limit conditions are combined.
+   - Values beginning with =, +, -, or @ receive a leading
+     apostrophe to help prevent Excel formula interpretation.
+   - For reliable CSV import, set Limit Condition to Text
+     using Excel Power Query.
 
 8. ERROR START AND STOP
-   - Uses DATE_TIME to identify first and last occurrences.
-   - CYCLE_NUMBER is taken from the corresponding records.
-   - ID resolves identical timestamps.
-   - Error Stop does not necessarily mean error resolution.
+   - Start represents the earliest recorded occurrence.
+   - Stop represents the latest recorded occurrence.
+   - Cycle numbers correspond to those error records.
+   - Stop does not necessarily mean the issue was resolved.
 
-9. TIMESTAMP PRECISION
-   - DATE_TIME uses DATETIME(3).
-   - Millisecond precision is supported.
+9. DATABASE SAFETY
+   - Query is read-only.
+   - No database records are modified.
 
-10. FRAME TYPE FILTERING
-    - Only FE_FRAME_LOG and FF_FRAME_LOG are included.
-    - Other frame types are excluded.
-
-11. REMARK COLUMN
-    - Blank column intended for manual analysis.
-    - Remarks entered in Excel are not saved to MySQL.
-
-12. DATABASE SAFETY
-    - Query is read-only.
-    - No database records are modified.
-
-13. PERFORMANCE CONSIDERATIONS
-    - Large databases may require additional processing time.
+10. PERFORMANCE
     - ROW_NUMBER() identifies first and last occurrences.
     - GROUP_CONCAT() combines modes, sockets, and conditions.
-    - GROUP_CONCAT output depends on group_concat_max_len.
+    - Long concatenated values may be truncated according
+      to group_concat_max_len.
 
 ====================================================================
 */
@@ -179,9 +165,6 @@ SET @SCHEMA_NAME =
 -- STEP 2: BUILD DYNAMIC SQL QUERY
 -- ================================================================
 
--- Dynamic SQL allows the schema name to be configured.
--- Backticks in the schema name are escaped.
-
 SET @SQL_QUERY = CONCAT(
 
 'WITH RankedErrors AS (
@@ -197,8 +180,7 @@ SET @SQL_QUERY = CONCAT(
         CYCLE_NUMBER,
         DATE_TIME,
 
-        -- Identify the first occurrence of each signal
-        -- within its frame type.
+        -- Identify first occurrence of each signal and frame type.
         ROW_NUMBER() OVER (
             PARTITION BY
                 FRAME_TYPE,
@@ -208,8 +190,7 @@ SET @SQL_QUERY = CONCAT(
                 ID ASC
         ) AS FIRST_ERROR_RANK,
 
-        -- Identify the last occurrence of each signal
-        -- within its frame type.
+        -- Identify last occurrence of each signal and frame type.
         ROW_NUMBER() OVER (
             PARTITION BY
                 FRAME_TYPE,
@@ -223,7 +204,6 @@ SET @SQL_QUERY = CONCAT(
     REPLACE(@SCHEMA_NAME, '`', '``'),
     '`.error_log
 
-    -- Include only FE and FF frame errors.
     WHERE FRAME_TYPE IN (
         ''FE_FRAME_LOG'',
         ''FF_FRAME_LOG''
@@ -246,7 +226,7 @@ ErrorSummary AS (
             SEPARATOR '',''
         ) AS SOCKET_LIST,
 
-        -- Extract and combine unique test mode numbers.
+        -- Extract unique test mode numbers.
         GROUP_CONCAT(
             DISTINCT CAST(
                 REGEXP_SUBSTR(
@@ -264,7 +244,7 @@ ErrorSummary AS (
             SEPARATOR '',''
         ) AS TEST_MODES,
 
-        -- Minimum recorded numeric signal value.
+        -- Minimum numeric signal value.
         MIN(
             CASE
                 WHEN TRIM(SIGNAL_VALUE) REGEXP
@@ -273,7 +253,7 @@ ErrorSummary AS (
             END
         ) AS MIN_VALUE,
 
-        -- Maximum recorded numeric signal value.
+        -- Maximum numeric signal value.
         MAX(
             CASE
                 WHEN TRIM(SIGNAL_VALUE) REGEXP
@@ -289,7 +269,36 @@ ErrorSummary AS (
             SEPARATOR '', ''
         ) AS LIMIT_CONDITIONS,
 
-        -- Cycle number of the first recorded error.
+        -- Total error occurrences across all sockets.
+        COUNT(*) AS TOTAL_ERROR_COUNT,
+
+        -- ========================================================
+        -- SOCKET-WISE ERROR COUNTS
+        -- ========================================================
+
+        SUM(CASE WHEN SOCKET_NUMBER = 0 THEN 1 ELSE 0 END)
+            AS SOCKET_0,
+
+        SUM(CASE WHEN SOCKET_NUMBER = 1 THEN 1 ELSE 0 END)
+            AS SOCKET_1,
+
+        SUM(CASE WHEN SOCKET_NUMBER = 2 THEN 1 ELSE 0 END)
+            AS SOCKET_2,
+
+        SUM(CASE WHEN SOCKET_NUMBER = 3 THEN 1 ELSE 0 END)
+            AS SOCKET_3,
+
+        SUM(CASE WHEN SOCKET_NUMBER = 4 THEN 1 ELSE 0 END)
+            AS SOCKET_4,
+
+        SUM(CASE WHEN SOCKET_NUMBER = 5 THEN 1 ELSE 0 END)
+            AS SOCKET_5,
+
+        -- ========================================================
+        -- ERROR START AND STOP INFORMATION
+        -- ========================================================
+
+        -- Cycle of first recorded error.
         MAX(
             CASE
                 WHEN FIRST_ERROR_RANK = 1
@@ -297,10 +306,10 @@ ErrorSummary AS (
             END
         ) AS ERROR_START_CYCLE,
 
-        -- Timestamp of the first recorded error.
+        -- First recorded error timestamp.
         MIN(DATE_TIME) AS ERROR_START_DATE_TIME,
 
-        -- Cycle number of the last recorded error.
+        -- Cycle of last recorded error.
         MAX(
             CASE
                 WHEN LAST_ERROR_RANK = 1
@@ -308,15 +317,11 @@ ErrorSummary AS (
             END
         ) AS ERROR_STOP_CYCLE,
 
-        -- Timestamp of the last recorded error.
-        MAX(DATE_TIME) AS ERROR_STOP_DATE_TIME,
-
-        -- Total occurrences of this signal within its frame type.
-        COUNT(*) AS TOTAL_ERROR_COUNT
+        -- Last recorded error timestamp.
+        MAX(DATE_TIME) AS ERROR_STOP_DATE_TIME
 
     FROM RankedErrors
 
-    -- Group only by frame type and signal name.
     GROUP BY
         FRAME_TYPE,
         SIGNAL_NAME
@@ -324,7 +329,7 @@ ErrorSummary AS (
 
 SELECT
 
-    -- Generate serial numbers based on report sorting.
+    -- Serial number based on report sorting.
     ROW_NUMBER() OVER (
         ORDER BY
             CASE
@@ -339,10 +344,10 @@ SELECT
     -- Frame classification.
     FRAME_TYPE AS `Frame Type`,
 
-    -- Failed signal name.
+    -- Signal name.
     SIGNAL_NAME AS `Parameter`,
 
-    -- Display ALL when all six sockets are affected.
+    -- Affected sockets.
     CASE
         WHEN SOCKET_COUNT = 6
              AND SOCKET_LIST = ''0,1,2,3,4,5''
@@ -350,10 +355,10 @@ SELECT
         ELSE SOCKET_LIST
     END AS `Sockets`,
 
-    -- Unique test mode numbers.
+    -- Test mode numbers.
     TEST_MODES AS `Test Mode`,
 
-    -- Signal value range with three decimal places.
+    -- Signal value range with 3 decimal places.
     CASE
         WHEN MIN_VALUE IS NULL THEN NULL
 
@@ -382,14 +387,7 @@ SELECT
         )
     END AS `Value Range`,
 
-    -- ============================================================
-    -- LIMIT CONDITION: EXCEL CSV COMPATIBILITY
-    -- ============================================================
-
-    -- Prefix an apostrophe when the combined limit condition
-    -- starts with =, +, -, or @.
-    -- This helps Excel treat the value as text instead of a formula.
-
+    -- Excel-compatible limit condition.
     CASE
         WHEN LEFT(TRIM(LIMIT_CONDITIONS), 1)
              IN (''='', ''+'', ''-'', ''@'')
@@ -397,22 +395,26 @@ SELECT
         ELSE LIMIT_CONDITIONS
     END AS `Limit Condition`,
 
-    -- Total logged error occurrences.
+    -- Total errors.
     TOTAL_ERROR_COUNT AS `Total Error Count`,
 
-    -- First recorded error cycle.
-    ERROR_START_CYCLE AS `Error Start Cycle`,
+    -- Socket-wise counts.
+    SOCKET_0,
+    SOCKET_1,
+    SOCKET_2,
+    SOCKET_3,
+    SOCKET_4,
+    SOCKET_5,
 
-    -- First recorded error timestamp.
+    -- First error information.
+    ERROR_START_CYCLE AS `Error Start Cycle`,
     ERROR_START_DATE_TIME AS `Error Start Date Time`,
 
-    -- Last recorded error cycle.
+    -- Last error information.
     ERROR_STOP_CYCLE AS `Error Stop Cycle`,
-
-    -- Last recorded error timestamp.
     ERROR_STOP_DATE_TIME AS `Error Stop Date Time`,
 
-    -- Blank field for manual observations.
+    -- Blank remark field.
     '''' AS `Remark`
 
 FROM ErrorSummary
@@ -426,11 +428,8 @@ ORDER BY `No.`'
 -- STEP 3: EXECUTE REPORT
 -- ================================================================
 
--- Prepare the dynamically generated SQL statement.
 PREPARE stmt FROM @SQL_QUERY;
 
--- Execute the query and display the error summary.
 EXECUTE stmt;
 
--- Release the prepared statement.
 DEALLOCATE PREPARE stmt;

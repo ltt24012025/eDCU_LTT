@@ -1,6 +1,6 @@
 /*
 ====================================================================
-                    LTT TEST ERROR SUMMARY REPORT
+                   LTT TEST ERROR SUMMARY REPORT
 ====================================================================
 
 Purpose:
@@ -23,7 +23,7 @@ REPORT FEATURES
 --------------------------------------------------------------------
 
 1. UNIQUE SIGNAL IDENTIFICATION
-   - Errors are grouped using FRAME_TYPE and SIGNAL_NAME.
+   - Errors are grouped by FRAME_TYPE and SIGNAL_NAME.
    - Each signal appears only once per frame type.
    - Different LIMITID and COMPARISON_VALUE entries are combined.
 
@@ -38,9 +38,8 @@ REPORT FEATURES
 
 4. TEST MODE
    - Extracts mode numbers from TEST_MODE.
-   - Example: Mode 12: Continuous Operation -> 12
-   - Combines unique mode numbers in ascending order.
    - Supports single-digit and multi-digit mode numbers.
+   - Combines unique mode numbers in ascending order.
 
 5. SIGNAL VALUE RANGE
    - Calculates minimum and maximum numeric signal values.
@@ -48,8 +47,9 @@ REPORT FEATURES
    - Ignores nonnumeric signal values.
 
 6. LIMIT CONDITION
-   - Combines unique comparison conditions for each signal.
-   - Multiple conditions are separated by commas.
+   - Combines unique comparison conditions.
+   - Adds Excel CSV compatibility handling for values
+     beginning with =, +, -, or @.
 
 7. ERROR START INFORMATION
    - First error occurrence based on DATE_TIME.
@@ -58,7 +58,6 @@ REPORT FEATURES
 8. ERROR STOP INFORMATION
    - Last recorded error occurrence based on DATE_TIME.
    - Includes the corresponding CYCLE_NUMBER.
-   - Does not necessarily indicate error resolution.
 
 9. TOTAL ERROR COUNT
    - Counts every logged occurrence of each signal.
@@ -105,73 +104,63 @@ IMPORTANT NOTES
 3. SOCKET NUMBERING
    - Supports sockets 0, 1, 2, 3, 4, and 5.
    - ALL is displayed only when all six sockets are affected.
-   - ALL does not mean every socket has the same error count.
 
 4. TOTAL ERROR COUNT
    - Every database row represents one error occurrence.
    - Repeated errors within the same cycle are counted separately.
-   - All sockets and test modes are included.
    - NULL or unexpected socket numbers are also included.
 
 5. TEST MODE EXTRACTION
    - Extracts the first numeric sequence from TEST_MODE.
    - Supports multi-digit modes such as 10, 12, and 15.
    - Duplicate mode numbers are removed.
-   - Mode numbers are sorted numerically.
    - If another number appears before the mode number,
      the extracted result may be incorrect.
 
 6. SIGNAL VALUE RANGE
    - SIGNAL_VALUE is stored as VARCHAR.
    - Only valid numeric values are included.
-   - Minimum and maximum values are calculated across
-     all occurrences of the signal within its frame type.
    - Values are displayed with 3 decimal places.
    - If no numeric values exist, Value Range returns NULL.
-   - The range represents logged values, not configured limits.
 
-7. LIMIT CONDITION
+7. LIMIT CONDITION AND EXCEL COMPATIBILITY
    - All unique comparison conditions are combined.
    - Duplicate conditions are removed.
-   - Multiple conditions are separated by commas.
-   - Long lists may be truncated by GROUP_CONCAT limits.
+   - Conditions beginning with =, +, -, or @ receive
+     a leading apostrophe for Excel text compatibility.
+   - This prevents Excel from interpreting these values
+     as formulas in common CSV opening workflows.
+   - Some CSV import methods may display the apostrophe.
+   - For guaranteed text handling, import the CSV using
+     Excel Power Query and set the column type to Text.
 
-8. ERROR START INFORMATION
-   - Uses the earliest DATE_TIME for each signal and frame type.
-   - The corresponding CYCLE_NUMBER is displayed.
+8. ERROR START AND STOP
+   - Uses DATE_TIME to identify first and last occurrences.
+   - CYCLE_NUMBER is taken from the corresponding records.
    - ID resolves identical timestamps.
-   - Cycle numbering may reset during testing.
-
-9. ERROR STOP INFORMATION
-   - Uses the latest DATE_TIME for each signal and frame type.
-   - The corresponding CYCLE_NUMBER is displayed.
    - Error Stop does not necessarily mean error resolution.
 
-10. TIMESTAMP PRECISION
-    - DATE_TIME uses DATETIME(3).
-    - Millisecond precision is supported.
-    - Accuracy depends on the logging system.
+9. TIMESTAMP PRECISION
+   - DATE_TIME uses DATETIME(3).
+   - Millisecond precision is supported.
 
-11. FRAME TYPE FILTERING
+10. FRAME TYPE FILTERING
     - Only FE_FRAME_LOG and FF_FRAME_LOG are included.
     - Other frame types are excluded.
 
-12. REMARK COLUMN
+11. REMARK COLUMN
     - Blank column intended for manual analysis.
     - Remarks entered in Excel are not saved to MySQL.
 
-13. DATABASE SAFETY
+12. DATABASE SAFETY
     - Query is read-only.
     - No database records are modified.
-    - PREPARE, EXECUTE, and DEALLOCATE PREPARE are used
-      to execute the dynamically generated SELECT.
 
-14. PERFORMANCE CONSIDERATIONS
+13. PERFORMANCE CONSIDERATIONS
     - Large databases may require additional processing time.
     - ROW_NUMBER() identifies first and last occurrences.
     - GROUP_CONCAT() combines modes, sockets, and conditions.
     - GROUP_CONCAT output depends on group_concat_max_len.
-    - Appropriate indexes may improve performance.
 
 ====================================================================
 */
@@ -393,8 +382,20 @@ SELECT
         )
     END AS `Value Range`,
 
-    -- Combined configured limit conditions.
-    LIMIT_CONDITIONS AS `Limit Condition`,
+    -- ============================================================
+    -- LIMIT CONDITION: EXCEL CSV COMPATIBILITY
+    -- ============================================================
+
+    -- Prefix an apostrophe when the combined limit condition
+    -- starts with =, +, -, or @.
+    -- This helps Excel treat the value as text instead of a formula.
+
+    CASE
+        WHEN LEFT(TRIM(LIMIT_CONDITIONS), 1)
+             IN (''='', ''+'', ''-'', ''@'')
+        THEN CONCAT(CHAR(39), LIMIT_CONDITIONS)
+        ELSE LIMIT_CONDITIONS
+    END AS `Limit Condition`,
 
     -- Total logged error occurrences.
     TOTAL_ERROR_COUNT AS `Total Error Count`,
